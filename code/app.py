@@ -35,12 +35,13 @@ latest_runs = runs.sort_values("start_time", ascending=False).drop_duplicates(su
 st.subheader("1. Model Comparison Leaderboard (MLflow Tracked)")
 cols = [
     "tags.mlflow.runName",
+    "params.model_family",
     "metrics.cv_roc_auc",
     "metrics.train_accuracy",
     "metrics.test_accuracy",
     "metrics.test_f1",
     "metrics.test_roc_auc",
-    "start_time"
+    "metrics.train_time_sec",
 ]
 leaderboard = latest_runs[cols].sort_values("metrics.test_roc_auc", ascending=False)
 st.dataframe(leaderboard, use_container_width=True)
