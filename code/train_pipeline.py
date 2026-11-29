@@ -86,7 +86,7 @@ gru_base = TorchSequenceClassifier(
 )
 
 models = {
-    # --- Existing Classical & Tree Models ---
+    # --- Existing Tabular & Tree Models (6) ---
     "Baseline_LogReg_L2": logreg_base,
     "Sparse_LogReg_ElasticNet": Pipeline([
         ("scaler", StandardScaler()),
@@ -109,20 +109,33 @@ models = {
         iterations=250, depth=4, learning_rate=0.02,
         l2_leaf_reg=10.0, random_seed=42, verbose=0, thread_count=1
     ),
-    # --- New Sequential Deep Learning Models ---
+
+    # --- Deep Learning Sequence Models (6) ---
     "LSTM_10d": TorchSequenceClassifier(
         arch="lstm", seq_len=10, hidden_dim=32, dropout=0.35, epochs=45, random_state=42
     ),
-    "GRU_10d": gru_base,
+    "GRU_10d": TorchSequenceClassifier(
+        arch="gru", seq_len=10, hidden_dim=32, dropout=0.35, epochs=45, random_state=42
+    ),
+    "BiLSTM_Attention_10d": TorchSequenceClassifier(
+        arch="bilstm_attn", seq_len=10, hidden_dim=32, dropout=0.35, epochs=45, random_state=42
+    ),
     "CNN_BiGRU_10d": TorchSequenceClassifier(
         arch="cnn_bigru", seq_len=10, hidden_dim=32, dropout=0.40, epochs=45, random_state=42
     ),
-    # --- Combined Hybrid Ensemble (Linear + Pruned Tree + Recurrent) ---
-    "Hybrid_Ensemble_LogReg_XGB_GRU": VotingClassifier(
+    "TCN_10d": TorchSequenceClassifier(
+        arch="tcn", seq_len=10, hidden_dim=32, dropout=0.35, epochs=45, random_state=42
+    ),
+    "Transformer_10d": TorchSequenceClassifier(
+        arch="transformer", seq_len=10, hidden_dim=32, dropout=0.35, epochs=45, random_state=42
+    ),
+
+    # --- Combined Hybrid Ensemble (Linear + Pruned Tree + Attention BiLSTM) ---
+    "Hybrid_Ensemble_LogReg_XGB_BiLSTM": VotingClassifier(
         estimators=[
             ("lr", clone(logreg_base)),
             ("xgb", clone(xgb_pruned)),
-            ("gru", TorchSequenceClassifier(arch="gru", seq_len=10, hidden_dim=32, dropout=0.35, epochs=45, random_state=42))
+            ("bilstm", TorchSequenceClassifier(arch="bilstm_attn", seq_len=10, hidden_dim=32, dropout=0.35, epochs=45, random_state=42))
         ],
         voting="soft",
         weights=[0.45, 0.30, 0.25]
