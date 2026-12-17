@@ -5,6 +5,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import TensorDataset, DataLoader
 from sklearn.preprocessing import StandardScaler
+from sklearn.base import BaseEstimator, ClassifierMixin
 
 
 def set_seed(seed: int = 42):
@@ -165,7 +166,7 @@ class DeepSequenceNet(nn.Module):
         return self.head(feat).squeeze(-1)
 
 
-class TorchSequenceClassifier:
+class TorchSequenceClassifier(ClassifierMixin, BaseEstimator):
     """Scikit-learn compatible wrapper for deep sequence architectures."""
 
     def __init__(
@@ -189,12 +190,13 @@ class TorchSequenceClassifier:
         self.epochs = epochs
         self.batch_size = batch_size
         self.random_state = random_state
-        self.scaler = StandardScaler()
-        self.model = None
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     def fit(self, X, y):
         set_seed(self.random_state)
+        self.scaler = StandardScaler()
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.classes_ = np.array([0, 1])
+
         X_np = np.asarray(X, dtype=np.float32)
         y_np = np.asarray(y, dtype=np.float32)
 

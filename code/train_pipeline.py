@@ -72,12 +72,20 @@ logreg_base = Pipeline([
     ("clf", LogisticRegression(max_iter=1000, C=0.5, random_state=42))
 ])
 
+l1_selector = SelectFromModel(
+    LogisticRegression(penalty="l1", solver="liblinear", C=0.5, random_state=42),
+    max_features=35,
+    threshold=-np.inf  # Never return 0 features; always take the top 35
+)
+
 xgb_pruned = Pipeline([
+    ("scaler", StandardScaler()),  # Scale small return values before L1 selection
     ("select", l1_selector),
     ("clf", XGBClassifier(
         n_estimators=200, max_depth=3, learning_rate=0.02,
         subsample=0.7, colsample_bytree=0.6, min_child_weight=15,
-        reg_alpha=1.0, reg_lambda=5.0, eval_metric="logloss", random_state=42
+        reg_alpha=1.0, reg_lambda=5.0, eval_metric="logloss", random_state=42,
+        n_jobs=1
     ))
 ])
 
