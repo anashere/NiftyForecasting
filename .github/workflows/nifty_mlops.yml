@@ -1,8 +1,6 @@
 name: NIFTY 50 Automated Forecast Pipeline
 
 on:
-  schedule:
-    - cron: "30 1 * * 1-5" # 07:00 AM IST (Mon-Fri)
   workflow_dispatch:
 
 permissions:
