@@ -5,27 +5,38 @@ on:
     - cron: "30 1 * * 1-5" # 07:00 AM IST (Mon-Fri)
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   run-pipeline:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
       - name: Install dependencies (CPU PyTorch + ML stack)
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements.txt
-      - name: Download latest market data
-        run: python code/download_data.py
-      - name: Preprocess and engineer cross-market features
-        run: python code/preprocess.py
-      - name: Train models, log to MLflow, explain with SHAP & alert Telegram
+
+      - name: Refresh data, preprocess, run 2-model hybrid & alert Telegram
         env:
           MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
           MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
           MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python code/train_pipeline.py
+        run: python code/live_hybrid.py
+
+      - name: Commit and push updated data & prediction log
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/
+          git diff --staged --quiet || (git commit -m "chore: auto-update market data and prediction log" && git push)

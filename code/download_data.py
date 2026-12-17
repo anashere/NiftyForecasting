@@ -42,14 +42,14 @@ def download_ticker(name: str, ticker: str) -> bool:
 
     try:
         df = yf.download(
-            ticker,
-            period="10y",
-            interval="1d",
-            auto_adjust=False,
-            progress=False,
-            threads=False,
-            timeout=30,
-        )
+        ticker,
+        start="2016-01-01",
+        end=None,          # Always fetch up to the latest available market session
+        interval="1d",
+        auto_adjust=True,
+        progress=False,
+        multi_level_index=False,
+    )
 
         if df.empty:
             print(f"FAILED: No data returned for {name}")
