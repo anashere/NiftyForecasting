@@ -8,8 +8,7 @@ import yfinance as yf
 
 from pathlib import Path
 
-# Your notebook is inside the code folder
-PROJECT_ROOT = Path.cwd().parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RAW_DIR = PROJECT_ROOT / "data" / "raw"
 
 RAW_DIR.mkdir(parents=True, exist_ok=True)
