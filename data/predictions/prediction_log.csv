@@ -1,0 +1,2 @@
+run_timestamp_ist,data_as_of,logreg_prob_up,gru_prob_up,hybrid_prob_up,predicted_direction,predicted_up_int,cv_auc,test_auc,test_acc,actual_direction,is_correct,actual_date,nifty_close,ema_20,rsi_14,macd_hist,confluence_signal
+2026-12-18 03:01:53 IST,2026-12-16,0.3988,0.4414,0.418,DOWN,0,0.5109,0.5638,0.5611,,,,25666.7,25594.37,55.98,-94.76,HOLD
