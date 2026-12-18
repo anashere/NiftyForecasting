@@ -146,6 +146,103 @@ def compute_technical_confluence(project_root: str, hybrid_prob: float) -> dict:
         "confluence_signal": signal,
     }
 
+def update_trade_book(project_root: str, data_as_of: str, signal: str, hybrid_prob: float) -> dict:
+    """Logs high-conviction BUY/SELL paper trades and settles completed sessions."""
+    pred_dir = os.path.join(project_root, "data", "predictions")
+    os.makedirs(pred_dir, exist_ok=True)
+    book_path = os.path.join(pred_dir, "trade_book.csv")
+    nifty_path = os.path.join(project_root, "data", "preprocess", "nifty50.csv")
+
+    columns = [
+        "signal_date", "trade_date", "action", "hybrid_prob_up",
+        "entry_open", "exit_close", "pts_pnl", "pct_return",
+        "cum_pts_pnl", "status"
+    ]
+
+    if os.path.exists(book_path):
+        book_df = pd.read_csv(book_path)
+    else:
+        book_df = pd.DataFrame(columns=columns)
+
+    # 1. Book a new OPEN paper trade if signal is BUY or SELL (avoid duplicates for same signal_date)
+    if signal in ("BUY", "SELL"):
+        already_booked = (book_df["signal_date"].astype(str) == str(data_as_of)).any()
+        if not already_booked:
+            new_trade = pd.DataFrame([{
+                "signal_date": str(data_as_of),
+                "trade_date": pd.NA,
+                "action": signal,
+                "hybrid_prob_up": round(hybrid_prob, 4),
+                "entry_open": np.nan,
+                "exit_close": np.nan,
+                "pts_pnl": np.nan,
+                "pct_return": np.nan,
+                "cum_pts_pnl": np.nan,
+                "status": "OPEN",
+            }])
+            book_df = pd.concat([book_df, new_trade], ignore_index=True)
+
+    # 2. Settle any OPEN trades once the next NIFTY 50 session exists in nifty50.csv
+    if os.path.exists(nifty_path) and not book_df.empty:
+        nifty_df = pd.read_csv(nifty_path)
+        nifty_df["Date"] = pd.to_datetime(nifty_df["Date"])
+        nifty_df = nifty_df.sort_values("Date").reset_index(drop=True)
+
+        for idx, row in book_df.iterrows():
+            if str(row["status"]).upper() == "CLOSED":
+                continue
+
+            sig_dt = pd.to_datetime(row["signal_date"])
+            future_sessions = nifty_df[nifty_df["Date"] > sig_dt]
+            if future_sessions.empty:
+                continue
+
+            sess = future_sessions.iloc[0]
+            entry_open = float(sess["Open"])
+            exit_close = float(sess["Close"])
+            action = str(row["action"]).upper()
+
+            pts_pnl = (exit_close - entry_open) if action == "BUY" else (entry_open - exit_close)
+            pct_ret = (pts_pnl / entry_open) * 100.0
+
+            book_df.at[idx, "trade_date"] = str(sess["Date"].date())
+            book_df.at[idx, "entry_open"] = round(entry_open, 2)
+            book_df.at[idx, "exit_close"] = round(exit_close, 2)
+            book_df.at[idx, "pts_pnl"] = round(pts_pnl, 2)
+            book_df.at[idx, "pct_return"] = round(pct_ret, 4)
+            book_df.at[idx, "status"] = "CLOSED"
+
+    # 3. Recompute cumulative PnL and summary stats across CLOSED trades
+    book_df = book_df.sort_values("signal_date").reset_index(drop=True)
+    closed_mask = book_df["status"] == "CLOSED"
+
+    stats = {
+        "total_trades": int(len(book_df)),
+        "closed_trades": int(closed_mask.sum()),
+        "win_rate": None,
+        "profit_factor": None,
+        "cum_pts_pnl": 0.0,
+        "max_drawdown_pts": 0.0,
+        "book_path": book_path,
+    }
+
+    if closed_mask.any():
+        closed_pnl = book_df.loc[closed_mask, "pts_pnl"].astype(float)
+        cum_pnl = closed_pnl.cumsum()
+        book_df.loc[closed_mask, "cum_pts_pnl"] = cum_pnl.round(2)
+
+        wins = closed_pnl[closed_pnl > 0]
+        losses = closed_pnl[closed_pnl < 0]
+        running_peak = cum_pnl.cummax()
+        drawdown = running_peak - cum_pnl
+
+        stats["win_rate"] = float(len(wins) / len(closed_pnl))
+        stats["profit_factor"] = float(wins.sum() / abs(losses.sum())) if losses.sum() != 0 else float("inf")
+        stats["cum_pts_pnl"] = float(cum_pnl.iloc[-1])
+        stats["max_drawdown_pts"] = float(drawdown.max())
+
+    book_df.to_csv(book_path, index=False)
+    return stats
 
 # Refresh CSVs first so predictions aren't stuck on stale data
 refresh_live_data()
@@ -269,20 +366,64 @@ print(f"Saved prediction log to: {LOG_PATH} (total logged days: {len(combined_df
 # Score any newly completed sessions after LOG_PATH and today's row are saved
 live_acc = backfill_prediction_log(LOG_PATH, PROJECT_ROOT)
 
-# 4. Optional Telegram Alert
-msg = (
-    f"📊 *NIFTY 50 Live 2-Model Hybrid Forecast*\n"
-    f"• *Data As Of:* `{latest_data_date}`\n"
-    f"• *Predicted Direction:* {direction} (`{hybrid_prob:.1%}` Prob UP)\n"
-    f"• *LogReg_L2:* `{lr_prob:.1%}` | *GRU_10d:* `{gru_prob:.1%}`\n"
-    f"• *CV AUC:* `{cv_aucs.mean():.3f}` | *Test AUC:* `{roc_auc_score(y_test, test_probs):.3f}`"
-    f"• *Confluence Call:* `{tech['confluence_signal']}` ({tech['trend']} vs EMA-20 `{tech['ema_20']}`)\n"
-    f"• *RSI-14:* `{tech['rsi_14']}` | *MACD Hist:* `{tech['macd_hist']:+.2f}`\n"
+trade_stats = update_trade_book(
+    PROJECT_ROOT,
+    str(latest_data_date),
+    tech["confluence_signal"],
+    hybrid_prob,
 )
+
+print("\n=== PAPER-TRADING LEDGER ===")
+print(f"Trade Book : {trade_stats['book_path']}")
+print(f"Booked     : {trade_stats['total_trades']} total | {trade_stats['closed_trades']} closed")
+if trade_stats["closed_trades"] > 0:
+    print(
+        f"Win Rate   : {trade_stats['win_rate']:.1%} | "
+        f"Cum PnL: {trade_stats['cum_pts_pnl']:+.2f} pts | "
+        f"Max DD: {trade_stats['max_drawdown_pts']:.2f} pts"
+    )
+else:
+    print("Waiting for the first closed BUY/SELL trade to calculate PnL stats.")
+
+# 4. Optional Telegram Alert
+streamlit_url = os.getenv("STREAMLIT_APP_URL", "").strip()
+acc_text = f"{live_acc:.1%}" if live_acc is not None else "Pending"
+
+sig_icon = {"BUY": "🟢", "SELL": "🔴", "HOLD": "🟡"}.get(tech["confluence_signal"], "⚪")
+
+msg = (
+    f"📊 *NIFTY 50 Morning Glance* (`{latest_data_date}`)\n"
+    f"━━━━━━━━━━━━━━━━━━\n"
+    f"{sig_icon} *Call:* `{tech['confluence_signal']}`  |  *Bias:* {direction}\n"
+    f"🎯 *Hybrid Prob UP:* `{hybrid_prob:.1%}`\n"
+    f"   • LogReg_L2: `{lr_prob:.1%}`  |  GRU_10d: `{gru_prob:.1%}`\n"
+    f"━━━━━━━━━━━━━━━━━━\n"
+    f"📉 *NIFTY:* `{tech['nifty_close']:,.2f}` ({tech['trend']} vs EMA-20 `{tech['ema_20']:,.2f}`)\n"
+    f"⚡ *RSI-14:* `{tech['rsi_14']}`  |  *MACD Hist:* `{tech['macd_hist']:+.2f}`\n"
+    f"━━━━━━━━━━━━━━━━━━\n"
+    f"📈 *Live Accuracy:* `{acc_text}`\n"
+    f"💼 *Paper Book:* `{trade_stats['cum_pts_pnl']:+.1f} pts` ({trade_stats['closed_trades']} closed)\n"
+    f"🧪 *CV AUC:* `{cv_aucs.mean():.3f}`  |  *Test AUC:* `{roc_auc_score(y_test, test_probs):.3f}`"
+)
+
+payload = {
+    "chat_id": os.environ["TELEGRAM_CHAT_ID"],
+    "text": msg,
+    "parse_mode": "Markdown",
+    "disable_web_page_preview": True,
+}
+
+# Attach clickable Streamlit button if URL is configured
+if streamlit_url:
+    payload["reply_markup"] = {
+        "inline_keyboard": [
+            [{"text": "📊 Open Live Streamlit Dashboard", "url": streamlit_url}]
+        ]
+    }
 
 if os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_CHAT_ID"):
     resp = requests.post(
         f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/sendMessage",
-        json={"chat_id": os.environ["TELEGRAM_CHAT_ID"], "text": msg, "parse_mode": "Markdown"},
+        json=payload,
     )
     print("Telegram Status:", resp.status_code)
